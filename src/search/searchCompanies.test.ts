@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import { companies } from './companies'
+import { createFuzzyMatcher } from './fuzzy'
 import { searchCompanies } from './searchCompanies'
 
 function matches(query: string) {
@@ -76,7 +77,51 @@ test('supports reordered token prefixes without reusing tokens or mixing fields'
   expect(matches('Manthan Electricals').map(row => row[0])).not.toContain('U16488TG1997PTC100685')
 })
 
-test.each(['', '   ', '...!', 'Manthn Logistcs', 'U63241UP2023PTC100001'])(
-  'returns no results for an empty or misspelled query "%s"',
+test.each(['', '   ', '...!', 'xyzqwerty', 'Manthan Manthn', 'Manthn Logistics Banana',
+  'Mnthn Logistics', 'Manthan Lxgxsxics', 'U63241UP2023PTC100099', '100001'])(
+  'rejects empty, unrelated or over-budget query "%s"',
   query => expect(matches(query)).toEqual([]),
 )
+
+test.each(['Manthn Logistcs', 'Logistics Manthna', 'Manthan Lxgistxcs'])(
+  'matches all seven Manthan Logistics variants for "%s"',
+  query => {
+    const results = matches(query)
+    expect(results).toEqual(matches('Manthan Logistics').map(([cin]) => [cin, 'name', 'fuzzy']))
+  },
+)
+
+test('orders fuzzy current names before previous names without mixing their tokens', () => {
+  const results = matches('Harbourly Electrcals')
+  expect(results.slice(0, 4).every(row => row[1] === 'name' && row[2] === 'fuzzy')).toBe(true)
+  expect(results.slice(4)).toContainEqual(['U16488TG1997PTC100685', 'old_name', 'fuzzy'])
+  expect(matches('Manthn Electrcals').map(row => row[0])).not.toContain('U16488TG1997PTC100685')
+})
+
+test('handles competing token assignments and short-token edit limits', () => {
+  expect(createFuzzyMatcher(['cats', 'cuts'])(['cats', 'cars'])).toBe(true)
+  expect(createFuzzyMatcher(['cats', 'cuts'])(['cats', 'dogs'])).toBe(false)
+  expect(createFuzzyMatcher(['cat'])(['cut'])).toBe(false)
+  expect(createFuzzyMatcher(['cats'])(['cuts'])).toBe(true)
+  expect(createFuzzyMatcher(['abcdefgh'])(['xbcdefgy'])).toBe(true)
+})
+
+test.each(['U63241UP2023PTC100001', 'U63241UP2032PTC100000',
+  'U63241UP2023PC100000', 'U63241UP2023PTC1000000'])(
+  'labels one-edit CIN "%s" as approximate',
+  query => expect(matches(query)).toEqual([['U63241UP2023PTC100000', 'company_number', 'approximate']]),
+)
+
+test('literal CIN prefixes retain priority and exact CINs suppress nearby alternatives', () => {
+  expect(matches('U63241UP2023PTC10000')).toEqual([['U63241UP2023PTC100000', 'company_number', 'prefix']])
+  const company = companies.find(c => c.companyNumber === 'U63241UP2023PTC100000')!
+  const nearby = { ...company, companyNumber: 'U63241UP2023PTC100001' }
+  expect(searchCompanies([nearby, company], company.companyNumber)).toEqual([
+    { company, matchedField: 'company_number', matchType: 'exact' },
+  ])
+})
+
+test('rejects very long words and token lists before expensive matching', () => {
+  expect(matches('a'.repeat(100_000))).toEqual([])
+  expect(matches('Manthan '.repeat(50_000))).toEqual([])
+})

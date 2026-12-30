@@ -1,10 +1,11 @@
+import { createFuzzyMatcher, isApproximateCin } from './fuzzy'
 import { normalizeCompanyNumber, normalizeName } from './normalize'
 import type { Company } from './parseCompanies'
 
 const tiers = {
-  company_number: { exact: 0, prefix: 5, registration: 5 },
-  name: { exact: 1, normalized: 2, prefix: 6, substring: 7, tokens: 8 },
-  old_name: { exact: 3, normalized: 4, prefix: 9, substring: 10, tokens: 11 },
+  company_number: { exact: 0, prefix: 5, registration: 5, approximate: 12 },
+  name: { exact: 1, normalized: 2, prefix: 6, substring: 7, tokens: 8, fuzzy: 13 },
+  old_name: { exact: 3, normalized: 4, prefix: 9, substring: 10, tokens: 11, fuzzy: 14 },
 } as const
 
 type NameMatch = keyof typeof tiers.name
@@ -44,12 +45,17 @@ function compare(a: SearchResult, b: SearchResult): number {
 
 export function searchCompanies(companies: readonly Company[], query: string): SearchResult[] {
   const normalized = normalizeName(query)
-  if (!normalized) return []
+  // Even two insertions per token cannot exceed this bound for the loaded names.
+  if (!normalized || normalized.length > 256) return []
 
   const literal = query.trim().toLowerCase()
   const number = normalizeCompanyNumber(query)
   const registration = /^\d{6}$/.test(number)
+  const exactCin = companies.find(company => company.companyNumber === number)
+  if (exactCin) return [{ company: exactCin, matchedField: 'company_number', matchType: 'exact' }]
+
   const prefixes = normalized.split(' ').sort((a, b) => b.length - a.length)
+  const fuzzy = createFuzzyMatcher(prefixes)
 
   function matchName(name: Company['oldName']): NameMatch | undefined {
     if (!name) return
@@ -64,18 +70,24 @@ export function searchCompanies(companies: readonly Company[], query: string): S
   for (const company of companies) {
     const candidates: Match[] = []
     const cin = company.companyNumber
-    if (cin === number) {
-      candidates.push({ matchedField: 'company_number', matchType: 'exact' })
-    } else if (cin.startsWith(number)) {
+    if (cin.startsWith(number)) {
       candidates.push({ matchedField: 'company_number', matchType: 'prefix' })
     } else if (registration && cin.endsWith(number)) {
       candidates.push({ matchedField: 'company_number', matchType: 'registration' })
+    } else if (isApproximateCin(number, cin)) {
+      candidates.push({ matchedField: 'company_number', matchType: 'approximate' })
     }
 
     const current = matchName(company.name)
     const previous = matchName(company.oldName)
     if (current) candidates.push({ matchedField: 'name', matchType: current })
     if (previous) candidates.push({ matchedField: 'old_name', matchType: previous })
+    if (!candidates.length) {
+      if (fuzzy(company.name.tokens)) candidates.push({ matchedField: 'name', matchType: 'fuzzy' })
+      else if (company.oldName && fuzzy(company.oldName.tokens)) {
+        candidates.push({ matchedField: 'old_name', matchType: 'fuzzy' })
+      }
+    }
 
     const best = candidates.sort((a, b) => rank(a) - rank(b))[0]
     if (best) results.push({ company, ...best })
