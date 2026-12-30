@@ -48,7 +48,6 @@ function MatchReason({ result }: { result: SearchResult }) {
       {result.matchType === 'fuzzy' ? 'Similar previous name' : 'Matched previous name'} — {result.company.original.old_name}
     </p>
   )
-  if (result.matchType === 'fuzzy') return <p className="reason">Similar name match</p>
   return null
 }
 
@@ -60,7 +59,11 @@ export function CompanyCard({ result }: { result: SearchResult }) {
         <h3>{name}</h3>
         <span className="badge" data-status={status}>{status}</span>
       </div>
-      <CopyCin cin={company_number} />
+      <div className="identity">
+        <CopyCin cin={company_number} />
+        {result.matchType === 'fuzzy' && result.matchedField === 'name' &&
+          <span className="similar">Similar name</span>}
+      </div>
       <div className="facts">
         <span><MapPin aria-hidden /><span className="sr-only">State</span>{state}</span>
         <span><CalendarDays aria-hidden />Incorporated <time dateTime={incorporated}>{date.format(new Date(incorporated))}</time></span>
