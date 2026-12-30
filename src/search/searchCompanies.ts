@@ -1,4 +1,4 @@
-import { createFuzzyMatcher, isApproximateCin } from './fuzzy'
+import { createFuzzyScorer, isApproximateCin } from './fuzzy'
 import { normalizeCompanyNumber, normalizeName } from './normalize'
 import type { Company } from './parseCompanies'
 
@@ -8,14 +8,22 @@ const tiers = {
   old_name: { exact: 3, normalized: 4, prefix: 9, substring: 10, tokens: 11, fuzzy: 14 },
 } as const
 
-type NameMatch = keyof typeof tiers.name
+export interface SearchFilters {
+  state?: string
+  status?: string
+}
+
+type NameMatch = Exclude<keyof typeof tiers.name, 'fuzzy'>
 type Match =
+  | { matchedField: null; matchType: 'browse' }
+  | { matchedField: 'name' | 'old_name'; matchType: 'fuzzy'; editDistance: number }
   | { matchedField: 'company_number'; matchType: keyof typeof tiers.company_number }
   | { matchedField: 'name' | 'old_name'; matchType: NameMatch }
 
 export type SearchResult = Match & { company: Company }
 
 function rank(match: Match): number {
+  if (match.matchType === 'browse') return 0
   if (match.matchedField === 'company_number') return tiers.company_number[match.matchType]
   return tiers[match.matchedField][match.matchType]
 }
@@ -38,12 +46,28 @@ function compare(a: SearchResult, b: SearchResult): number {
   const left = a.company.original
   const right = b.company.original
   return rank(a) - rank(b)
+    || (a.matchType === 'fuzzy' && b.matchType === 'fuzzy' ? a.editDistance - b.editDistance : 0)
     || collator.compare(left.name, right.name)
     || collator.compare(left.state, right.state)
     || collator.compare(a.company.companyNumber, b.company.companyNumber)
 }
 
-export function searchCompanies(companies: readonly Company[], query: string): SearchResult[] {
+export function searchCompanies(
+  companies: readonly Company[],
+  query: string,
+  filters: SearchFilters = {},
+): SearchResult[] {
+  function included({ original }: Company) {
+    return (!filters.state || original.state === filters.state)
+      && (!filters.status || original.status === filters.status)
+  }
+
+  if (!query.trim()) {
+    return companies.filter(included)
+      .map<SearchResult>(company => ({ company, matchedField: null, matchType: 'browse' }))
+      .sort(compare)
+  }
+
   const normalized = normalizeName(query)
   // Even two insertions per token cannot exceed this bound for the loaded names.
   if (!normalized || normalized.length > 256) return []
@@ -52,10 +76,14 @@ export function searchCompanies(companies: readonly Company[], query: string): S
   const number = normalizeCompanyNumber(query)
   const registration = /^\d{6}$/.test(number)
   const exactCin = companies.find(company => company.companyNumber === number)
-  if (exactCin) return [{ company: exactCin, matchedField: 'company_number', matchType: 'exact' }]
+  // A hidden exact match must still suppress approximate identifiers.
+  if (exactCin) {
+    if (!included(exactCin)) return []
+    return [{ company: exactCin, matchedField: 'company_number', matchType: 'exact' }]
+  }
 
   const prefixes = normalized.split(' ').sort((a, b) => b.length - a.length)
-  const fuzzy = createFuzzyMatcher(prefixes)
+  const fuzzyScore = createFuzzyScorer(prefixes)
 
   function matchName(name: Company['oldName']): NameMatch | undefined {
     if (!name) return
@@ -68,6 +96,7 @@ export function searchCompanies(companies: readonly Company[], query: string): S
 
   const results: SearchResult[] = []
   for (const company of companies) {
+    if (!included(company)) continue
     const candidates: Match[] = []
     const cin = company.companyNumber
     if (cin.startsWith(number)) {
@@ -83,9 +112,14 @@ export function searchCompanies(companies: readonly Company[], query: string): S
     if (current) candidates.push({ matchedField: 'name', matchType: current })
     if (previous) candidates.push({ matchedField: 'old_name', matchType: previous })
     if (!candidates.length) {
-      if (fuzzy(company.name.tokens)) candidates.push({ matchedField: 'name', matchType: 'fuzzy' })
-      else if (company.oldName && fuzzy(company.oldName.tokens)) {
-        candidates.push({ matchedField: 'old_name', matchType: 'fuzzy' })
+      const currentDistance = fuzzyScore(company.name.tokens)
+      if (Number.isFinite(currentDistance)) {
+        candidates.push({ matchedField: 'name', matchType: 'fuzzy', editDistance: currentDistance })
+      } else if (company.oldName) {
+        const previousDistance = fuzzyScore(company.oldName.tokens)
+        if (Number.isFinite(previousDistance)) {
+          candidates.push({ matchedField: 'old_name', matchType: 'fuzzy', editDistance: previousDistance })
+        }
       }
     }
 

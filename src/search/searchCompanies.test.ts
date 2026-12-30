@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { companies } from './companies'
-import { createFuzzyMatcher } from './fuzzy'
+import { createFuzzyScorer } from './fuzzy'
+import { parseCompanies } from './parseCompanies'
 import { searchCompanies } from './searchCompanies'
 
 function matches(query: string) {
@@ -77,7 +78,7 @@ test('supports reordered token prefixes without reusing tokens or mixing fields'
   expect(matches('Manthan Electricals').map(row => row[0])).not.toContain('U16488TG1997PTC100685')
 })
 
-test.each(['', '   ', '...!', 'xyzqwerty', 'Manthan Manthn', 'Manthn Logistics Banana',
+test.each(['...!', 'xyzqwerty', 'Manthan Manthn', 'Manthn Logistics Banana',
   'Mnthn Logistics', 'Manthan Lxgxsxics', 'U63241UP2023PTC100099', '100001'])(
   'rejects empty, unrelated or over-budget query "%s"',
   query => expect(matches(query)).toEqual([]),
@@ -99,11 +100,12 @@ test('orders fuzzy current names before previous names without mixing their toke
 })
 
 test('handles competing token assignments and short-token edit limits', () => {
-  expect(createFuzzyMatcher(['cats', 'cuts'])(['cats', 'cars'])).toBe(true)
-  expect(createFuzzyMatcher(['cats', 'cuts'])(['cats', 'dogs'])).toBe(false)
-  expect(createFuzzyMatcher(['cat'])(['cut'])).toBe(false)
-  expect(createFuzzyMatcher(['cats'])(['cuts'])).toBe(true)
-  expect(createFuzzyMatcher(['abcdefgh'])(['xbcdefgy'])).toBe(true)
+  expect(createFuzzyScorer(['cats', 'cuts'])(['cats', 'cars'])).toBe(2)
+  expect(createFuzzyScorer(['cats', 'cuts'])(['cuts', 'cats'])).toBe(0)
+  expect(createFuzzyScorer(['cats', 'cuts'])(['cats', 'dogs'])).toBe(Infinity)
+  expect(createFuzzyScorer(['cat'])(['cut'])).toBe(Infinity)
+  expect(createFuzzyScorer(['cats'])(['cuts'])).toBe(1)
+  expect(createFuzzyScorer(['abcdefgh'])(['xbcdefgy'])).toBe(2)
 })
 
 test.each(['U63241UP2023PTC100001', 'U63241UP2032PTC100000',
@@ -124,4 +126,56 @@ test('literal CIN prefixes retain priority and exact CINs suppress nearby altern
 test('rejects very long words and token lists before expensive matching', () => {
   expect(matches('a'.repeat(100_000))).toEqual([])
   expect(matches('Manthan '.repeat(50_000))).toEqual([])
+})
+
+test('empty queries browse alphabetically and support independent and combined filters', () => {
+  const all = searchCompanies(companies, '')
+  expect(all).toHaveLength(600)
+  expect(all.every(r => r.matchType === 'browse' && r.matchedField === null)).toBe(true)
+  expect(searchCompanies([...companies].reverse(), '   ')).toEqual(all)
+  const state = 'Telangana'
+  const status = 'Active'
+  const inState = all.filter(r => r.company.original.state === state)
+  expect(searchCompanies(companies, '', { state })).toEqual(inState)
+  expect(searchCompanies(companies, '', { status })).toHaveLength(339)
+  expect(searchCompanies(companies, ' ', { state, status })).toEqual(
+    inState.filter(r => r.company.original.status === status),
+  )
+})
+
+test.each(['Manthan Logistics', 'Manthn Logistcs', 'Manthan Logistics Private Limited'])(
+  'combined filters preserve relevance and match metadata for %s',
+  query => {
+    const filters = { state: 'Telangana', status: 'Active' }
+    const results = searchCompanies(companies, query, filters)
+    expect(results).toHaveLength(2)
+    expect(results).toEqual(searchCompanies(companies, query).filter(({ company }) =>
+      company.original.state === filters.state && company.original.status === filters.status))
+    expect(searchCompanies(companies, query, { ...filters, status: 'Strike Off' })).toEqual([])
+  },
+)
+
+const fixture = parseCompanies(`company_number,name,old_name,state,incorporated,status,paid_up_capital_inr
+U63241UP2023PTC100000,Logistacs,,Uttar Pradesh,2023-07-22,Strike Off,100
+U63241AP2023PTC100000,Logistics,,Andhra Pradesh,2023-07-22,Active,100
+U63241UP2023PTC100001,Alpha,Logistacs,Uttar Pradesh,2023-07-22,Active,100
+U63241UP2023PTC100002,Beta,Logistics,Uttar Pradesh,2023-07-22,Active,100`)
+
+test('filtering out an exact identifier never exposes approximate alternatives', () => {
+  const cin = 'u63241up2023ptc100000'
+  expect(searchCompanies(fixture, cin, { status: 'Active' })).toEqual([])
+  const filters = { state: 'Andhra Pradesh', status: 'Active' }
+  expect(searchCompanies(fixture.slice(1), cin, filters)[0]?.matchType).toBe('approximate')
+  expect(searchCompanies(fixture, cin, { state: filters.state })).toEqual([])
+  expect(searchCompanies(fixture, cin, filters)).toEqual([])
+  expect(searchCompanies(fixture, cin, { status: 'Strike Off' })[0]?.matchType).toBe('exact')
+  expect(searchCompanies(fixture, 'U63241UP2023PTC100009', { status: 'Active' })).toHaveLength(2)
+})
+
+test('fewer edits beat alphabetical order within each fuzzy tier', () => {
+  const results = searchCompanies(fixture, 'Logxstics')
+  expect(results.map(r => [r.company.original.name, r.matchType === 'fuzzy' && r.editDistance]))
+    .toEqual([['Logistics', 1], ['Logistacs', 2], ['Beta', 1], ['Alpha', 2]])
+  expect(searchCompanies(fixture, 'Logxstics', { status: 'Active' }))
+    .toEqual(results.filter(r => r.company.original.status === 'Active'))
 })

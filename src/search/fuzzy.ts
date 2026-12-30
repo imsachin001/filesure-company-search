@@ -1,7 +1,7 @@
 // Damerau-Levenshtein with a sentinel row and column for unseen characters.
-function withinDistance(a: string, b: string, limit: number): boolean {
-  if (a === b) return true
-  if (!limit || Math.abs(a.length - b.length) > limit) return false
+function distance(a: string, b: string, limit: number): number {
+  if (a === b) return 0
+  if (!limit || Math.abs(a.length - b.length) > limit) return Infinity
 
   const max = a.length + b.length
   const d = Array.from({ length: a.length + 2 }, () => new Array<number>(b.length + 2).fill(max))
@@ -24,41 +24,49 @@ function withinDistance(a: string, b: string, limit: number): boolean {
     }
     lastRow.set(a[i - 1]!, i)
   }
-  return d[a.length + 1]![b.length + 1]! <= limit
+  const edits = d[a.length + 1]![b.length + 1]!
+  return edits <= limit ? edits : Infinity
 }
 
 export function isApproximateCin(query: string, cin: string): boolean {
-  return query.length >= 20 && query.length <= 22 && withinDistance(query, cin, 1)
+  return query.length >= 20 && query.length <= 22 && distance(query, cin, 1) === 1
 }
 
-export function createFuzzyMatcher(query: string[]) {
+export function createFuzzyScorer(query: readonly string[]) {
   // Reuse comparisons for repeated words across both fields and all records.
   const matchers = query.map(word => {
     const limit = word.length <= 3 ? 0 : word.length <= 7 ? 1 : 2
-    const cache = new Map<string, boolean>()
+    const cache = new Map<string, number>()
     return (token: string) => {
       const cached = cache.get(token)
       if (cached !== undefined) return cached
-      const matches = withinDistance(word, token, limit)
-      cache.set(token, matches)
-      return matches
+      const edits = distance(word, token, limit)
+      cache.set(token, edits)
+      return edits
     }
   })
 
-  return (tokens: readonly string[]): boolean => {
-    if (matchers.length > tokens.length) return false
-    const owners = new Map<number, number>()
-    // Reassign an earlier word if this word needs the same token position.
-    function assign(word: number, visited: Set<number>): boolean {
-      return tokens.some((token, index) => {
-        if (visited.has(index) || !matchers[word]!(token)) return false
-        visited.add(index)
-        const owner = owners.get(index)
-        if (owner !== undefined && !assign(owner, visited)) return false
-        owners.set(index, word)
-        return true
+  return (tokens: readonly string[]): number => {
+    if (matchers.length > tokens.length) return Infinity
+    const used = new Set<number>()
+    let best = Infinity
+    // Names are short. Only explore assignments that can improve the total.
+    function assign(word: number, total: number) {
+      const score = matchers[word]
+      if (!score) {
+        best = total
+        return
+      }
+      tokens.forEach((token, index) => {
+        if (used.has(index)) return
+        const next = total + score(token)
+        if (next >= best) return
+        used.add(index)
+        assign(word + 1, next)
+        used.delete(index)
       })
     }
-    return matchers.every((_, index) => assign(index, new Set()))
+    assign(0, 0)
+    return best
   }
 }
