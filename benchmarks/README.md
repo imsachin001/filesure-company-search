@@ -1,8 +1,25 @@
-# FileSure search quality baseline
+# FileSure search quality
 
 Run `npm run benchmark` from the project root. The command prints a summary and replaces the ignored `benchmarks/results.json` with the latest measurements. Each row includes the source, query, edit, target field, first correct rank (null if absent), result count, first result when present, and elapsed milliseconds. The benchmark runs separately from `npm test`.
 
-## Retrieval
+## Before and after the ranking and whitespace changes
+
+The same seed and generator produced identical ordered queries, sources, fields, and edit types across the two runs. The main set excludes the separate missing-space check. Duplicate handling is unchanged.
+
+| Target | Queries | Top-1 before → after | Top-5 before → after | Median ms before → after | p95 ms before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Current name | 1,272 | 71.07% → 97.33% | 99.45% → 100% | 0.51 → 0.63 | 11.42 → 11.77 |
+| Old name | 258 | 22.09% → 39.53% | 89.53% → 100% | 0.68 → 0.82 | 16.51 → 18.52 |
+| Names combined | 1,530 | 62.81% → 87.58% | 97.78% → 100% | 0.53 → 0.66 | 13.27 → 14.73 |
+| CIN | 1,800 | 100% → 100% | 100% → 100% | 14.38 → 15.09 | 22.83 → 24.88 |
+| Main set | 3,330 | 82.91% → 94.29% | 98.98% → 100% | 11.72 → 12.28 | 20.28 → 22.05 |
+| Missing space | 510 | 2.16% → 88.63% | 2.16% → 100% | 0.31 → 0.40 | 12.66 → 12.44 |
+
+Among the main queries, 379 additional targets reached first place. All previous first-place hits remained first. Top-1 rose from 83.24% to 93.33% for deletions, 82.70% to 94.77% for substitutions, and 82.79% to 94.77% for transpositions. The sample measures known-target retrieval. It cannot establish the rate of false positives on unrelated inputs.
+
+`Girnar Tradng Limited` moved from second to first, and `Zephyrus Indra Private Limited` from sixth to first. The historical target for `Harbourly Electricals Limitd` improved from seventh to second. For `Girnar Food Pvt Ltd`, a current-name token prefix still beats the intended historical fuzzy match. These comparisons use one fresh run per version. The original baseline runs below illustrate the variation in latency between runs.
+
+## Original baseline retrieval
 
 Seed 42 selects one deletion, one substitution, and one adjacent transposition per distinct nonempty source value. Deletions and substitutions target letters or digits. Substitutions preserve case and character class. Transpositions swap unequal adjacent alphanumeric characters. Each input is a complete name or CIN with one change. The sample covers all distinct source values, but only one position per edit type. It does not estimate the mix of real user searches.
 
@@ -22,7 +39,7 @@ Any company with the original value in the target CSV field counts. For example,
 | Substitution | 1,110 | 918 (82.70%) | 1,100 (99.10%) |
 | Adjacent transposition | 1,110 | 919 (82.79%) | 1,098 (98.92%) |
 
-## Where retrieval failed
+## Where baseline retrieval failed
 
 Of the 569 top-1 misses, 535 succeeded at ranks 2–5. For example, `Girnar Tradng Limited` returned Girnar Trading India Limited first and Girnar Trading Limited second. Both require one edit. Extra company words incur no penalty, leaving alphabetical order to break the tie.
 
@@ -37,7 +54,7 @@ All 34 top-5 misses fall into four groups.
 
 A separate space-deletion check removed one space from each of the 510 distinct current and old name sources. Only 11 (2.16%) succeeded at either cutoff. The other 499 produced no results, including `Lotusfield HealthcarePrivate Limited`. These queries are excluded from the main totals.
 
-## Warm search latency
+## Original baseline warm search latency
 
 Each run used 100 untimed warm-ups followed by one timed call per query in a deterministic shuffled order. The timer covers the unfiltered `searchCompanies` call on 600 preprocessed records, including ranking. It excludes CSV loading, query generation, scoring the returned list, and rendering. Percentiles use nearest rank. Measurements were taken under Node.js 23.5.0 on Windows with an Intel Core i3-1115G4.
 

@@ -88,14 +88,20 @@ test.each(['Manthn Logistcs', 'Logistics Manthna', 'Manthan Lxgistxcs'])(
   'matches all seven Manthan Logistics variants for "%s"',
   query => {
     const results = matches(query)
-    expect(results).toEqual(matches('Manthan Logistics').map(([cin]) => [cin, 'name', 'fuzzy']))
+    expect(results).toHaveLength(7)
+    expect(results[0]).toEqual(['U10105KL2018PLC137675', 'name', 'fuzzy'])
+    expect(results[6]).toEqual(['U42931RJ2008PTC175761', 'name', 'fuzzy'])
+    expect(results).toEqual(expect.arrayContaining(matches('Manthan Logistics').map(([cin]) => [cin, 'name', 'fuzzy'])))
   },
 )
 
-test('orders fuzzy current names before previous names without mixing their tokens', () => {
+test('prefers fewer extra tokens across fields and current names on a tie', () => {
   const results = matches('Harbourly Electrcals')
-  expect(results.slice(0, 4).every(row => row[1] === 'name' && row[2] === 'fuzzy')).toBe(true)
-  expect(results.slice(4)).toContainEqual(['U16488TG1997PTC100685', 'old_name', 'fuzzy'])
+  expect(results.slice(0, 2)).toEqual([
+    ['U51316GJ2005PLC151786', 'name', 'fuzzy'],
+    ['U24342WB1990PLC180556', 'old_name', 'fuzzy'],
+  ])
+  expect(results).toContainEqual(['U16488TG1997PTC100685', 'old_name', 'fuzzy'])
   expect(matches('Manthn Electrcals').map(row => row[0])).not.toContain('U16488TG1997PTC100685')
 })
 
@@ -106,6 +112,54 @@ test('handles competing token assignments and short-token edit limits', () => {
   expect(createFuzzyScorer(['cat'])(['cut'])).toBe(Infinity)
   expect(createFuzzyScorer(['cats'])(['cuts'])).toBe(1)
   expect(createFuzzyScorer(['abcdefgh'])(['xbcdefgy'])).toBe(2)
+})
+
+test('compact fallback handles lost boundaries in current and historical names', () => {
+  expect(searchCompanies(companies, 'Lotusfield HealthcarePrivate Limited')[0]).toMatchObject({
+    company: { original: { name: 'Lotusfield Healthcare Private Limited' } },
+    matchedField: 'name', matchType: 'compact',
+  })
+  expect(matches('Girnar Foods PvtLtd')[0]).toEqual(['U17177GJ1985PTC173980', 'old_name', 'compact'])
+  expect(matches('ManthanLogisticsPrivateLimited')).toHaveLength(5)
+  // Exclude Manthan Logistics, whose old name contains Harbourly Electricals.
+  expect(matches('ManthanElectricalsPrivateLimited')).toEqual([
+    ['U64626RJ1994PTC147539', 'name', 'compact'],
+    ['U44070UP2023PTC172199', 'old_name', 'compact'],
+  ])
+})
+
+test('full-name context can recover a short deletion or a damaged suffix', () => {
+  expect(searchCompanies(companies, 'Parvatiya Ago Private Limited')[0]).toMatchObject({
+    company: { original: { name: 'Parvatiya Agro Private Limited' } },
+    matchType: 'fuzzy', editDistance: 1,
+  })
+  for (const query of ['Girnar Foods vPt Ltd', 'Girnar Foods Pvt Ldt', 'Girnar Foods Pv Ltd']) {
+    expect(matches(query)[0]).toEqual(['U17177GJ1985PTC173980', 'old_name', 'fuzzy'])
+  }
+})
+
+test.each([
+  'vPt', 'Ldt', 'Girnar Foods vPt', 'Girnar Foods vPt Ldt', 'Girnar Foods Pvt zzz',
+  'Parvatiya Ago', 'Parvatiya Axe Private Limited', 'Parvtiya Ago Private Limited',
+  'ManthanLogisticsPrivateLimitedExtra',
+])('does not relax short or compact matching for "%s"', query => {
+  expect(matches(query)).toEqual([])
+})
+
+test('fewer unmatched words break fuzzy ties before alphabetical order', () => {
+  const results = searchCompanies(companies, 'Girnar Tradng Limited')
+  expect(results[0]).toMatchObject({
+    company: { original: { name: 'Girnar Trading Limited' } },
+    matchType: 'fuzzy', editDistance: 1, unmatchedTokens: 0,
+  })
+})
+
+test('the better old name can win within one record without returning it twice', () => {
+  const data = parseCompanies(`company_number,name,old_name,state,incorporated,status,paid_up_capital_inr
+U63241UP2023PTC100000,Logistacs,Logistics,Uttar Pradesh,2023-07-22,Active,100`)
+  const results = searchCompanies(data, 'Logxstics')
+  expect(results).toHaveLength(1)
+  expect(results[0]).toMatchObject({ matchedField: 'old_name', matchType: 'fuzzy', editDistance: 1 })
 })
 
 test.each(['U63241UP2023PTC100001', 'U63241UP2032PTC100000',
@@ -172,10 +226,10 @@ test('filtering out an exact identifier never exposes approximate alternatives',
   expect(searchCompanies(fixture, 'U63241UP2023PTC100009', { status: 'Active' })).toHaveLength(2)
 })
 
-test('fewer edits beat alphabetical order within each fuzzy tier', () => {
+test('fewer edits beat field priority and alphabetical order', () => {
   const results = searchCompanies(fixture, 'Logxstics')
   expect(results.map(r => [r.company.original.name, r.matchType === 'fuzzy' && r.editDistance]))
-    .toEqual([['Logistics', 1], ['Logistacs', 2], ['Beta', 1], ['Alpha', 2]])
+    .toEqual([['Logistics', 1], ['Beta', 1], ['Logistacs', 2], ['Alpha', 2]])
   expect(searchCompanies(fixture, 'Logxstics', { status: 'Active' }))
     .toEqual(results.filter(r => r.company.original.status === 'Active'))
 })

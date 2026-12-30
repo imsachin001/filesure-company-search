@@ -32,6 +32,23 @@ export function isApproximateCin(query: string, cin: string): boolean {
   return query.length >= 20 && query.length <= 22 && distance(query, cin, 1) === 1
 }
 
+// Allow one short-word error only in an otherwise exact, ordered full name.
+export function matchesShortTypo(query: readonly string[], tokens: readonly string[]): boolean {
+  if (query.length < 3 || query.length !== tokens.length || query[0] !== tokens[0]) return false
+  const i = query.findIndex((word, index) => word !== tokens[index])
+  if (i < 1 || query.some((word, index) => index !== i && word !== tokens[index])) return false
+  const word = query[i]!
+  const target = tokens[i]!
+  const last = tokens.length - 1
+  if (i === last - 1 && target === 'private' && tokens[last] === 'limited') {
+    return distance(word, 'pvt', 1) === 1
+  }
+  if (i === last && target === 'limited' && tokens[i - 1] === 'private') {
+    return distance(word, 'ltd', 1) === 1
+  }
+  return word.length === 3 && target.length === 4 && distance(word, target, 1) === 1
+}
+
 export function createFuzzyScorer(query: readonly string[]) {
   // Reuse comparisons for repeated words across both fields and all records.
   const matchers = query.map(word => {

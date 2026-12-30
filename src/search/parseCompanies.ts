@@ -1,5 +1,5 @@
 import Papa from 'papaparse'
-import { normalizeCompanyNumber, normalizeName } from './normalize'
+import { compactName, normalizeCompanyNumber, normalizeName } from './normalize'
 
 const columns = [
   'company_number', 'name', 'old_name', 'state',
@@ -11,6 +11,7 @@ type CompanyRow = Readonly<Record<(typeof columns)[number], string>>
 type PreparedName = {
   readonly literal: string
   readonly normalized: string
+  readonly compact: string
   readonly tokens: readonly string[]
 }
 
@@ -24,7 +25,12 @@ export interface Company {
 function prepareName(value: string): PreparedName | null {
   const normalized = normalizeName(value)
   if (!normalized) return null
-  return { literal: value.trim().toLowerCase(), normalized, tokens: normalized.split(' ') }
+  return {
+    literal: value.trim().toLowerCase(),
+    normalized,
+    compact: compactName(normalized),
+    tokens: normalized.split(' '),
+  }
 }
 
 export function parseCompanies(csv: string): readonly Company[] {

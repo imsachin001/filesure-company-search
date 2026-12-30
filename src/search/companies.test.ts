@@ -31,6 +31,7 @@ test('prepares current and previous names independently', () => {
   expect(company?.oldName).toEqual({
     literal: 'everline foods pvt ltd',
     normalized: 'everline foods private limited',
+    compact: 'everlinefoodsprivatelimited',
     tokens: ['everline', 'foods', 'private', 'limited'],
   })
   expect(company?.name.tokens).toEqual(['quillon', 'agro', 'india', 'private', 'limited'])
