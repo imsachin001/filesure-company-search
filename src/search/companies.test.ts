@@ -29,6 +29,7 @@ test('prepares current and previous names independently', () => {
   const company = companies.find(c => c.companyNumber === 'U91543WB1991PTC100411')
   expect(company?.original.old_name).toBe('Everline Foods Pvt Ltd')
   expect(company?.oldName).toEqual({
+    literal: 'everline foods pvt ltd',
     normalized: 'everline foods private limited',
     tokens: ['everline', 'foods', 'private', 'limited'],
   })

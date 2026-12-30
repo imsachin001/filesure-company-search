@@ -9,6 +9,7 @@ const columns = [
 type CompanyRow = Readonly<Record<(typeof columns)[number], string>>
 
 type PreparedName = {
+  readonly literal: string
   readonly normalized: string
   readonly tokens: readonly string[]
 }
@@ -22,7 +23,8 @@ export interface Company {
 
 function prepareName(value: string): PreparedName | null {
   const normalized = normalizeName(value)
-  return normalized ? { normalized, tokens: normalized.split(' ') } : null
+  if (!normalized) return null
+  return { literal: value.trim().toLowerCase(), normalized, tokens: normalized.split(' ') }
 }
 
 export function parseCompanies(csv: string): readonly Company[] {
