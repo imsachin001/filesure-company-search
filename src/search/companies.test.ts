@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import csv from '../../data/companies.csv?raw'
 import { companies } from './companies'
-import { normalizeCompanyNumber, normalizeName } from './normalize'
+import { MAX_QUERY_LENGTH, normalizeCompanyNumber, normalizeName, normalizeSearchQuery } from './normalize'
 import { parseCompanies } from './parseCompanies'
 
 test('loads all companies with unique identifiers and preserves duplicate names', () => {
@@ -47,6 +47,14 @@ test('preserves India and legal terms across punctuation, casing and whitespace'
 
 test('normalizes identifiers independently of legal abbreviations', () => {
   expect(normalizeCompanyNumber(' u63241 up 2023 pvt 100000 ')).toBe('U63241UP2023PVT100000')
+})
+
+test('applies the shared query limit before and after abbreviation expansion', () => {
+  const boundary = 'a'.repeat(MAX_QUERY_LENGTH)
+  expect(normalizeSearchQuery(` ${boundary} `)).toBe(boundary)
+  expect(normalizeSearchQuery(boundary + 'a')).toBeNull()
+  expect(normalizeSearchQuery(boundary.slice(4) + ' Pvt')).toBeNull()
+  expect(normalizeSearchQuery('   ')).toBe('')
 })
 
 test('rejects duplicate identifiers after normalization', () => {

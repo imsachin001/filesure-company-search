@@ -4,7 +4,9 @@ import {
   Search, SearchX, X,
 } from 'lucide-react'
 import { companies } from './search/companies'
+import { MAX_QUERY_LENGTH, normalizeSearchQuery } from './search/normalize'
 import { searchCompanies } from './search/searchCompanies'
+import { cinMatchDescription } from './cinMatch'
 import { CompanyCard } from './CompanyCard'
 import { Pagination } from './Pagination'
 
@@ -43,7 +45,7 @@ export function CompanySearch() {
   const stateFilter = useRef<HTMLSelectElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const searching = Boolean(query.trim())
-  const tooLong = query.trim().length > 256
+  const tooLong = normalizeSearchQuery(query) === null
   const results = useMemo(() => tooLong ? [] : searchCompanies(companies, query, filters),
     [query, filters, tooLong])
   const start = (page - 1) * pageSize
@@ -52,6 +54,7 @@ export function CompanySearch() {
   const first = results[0]?.company
   const examples = filtered && first ? [first.original.name, first.companyNumber] : exampleQueries
   const hasSimilarNames = visible.some(result => result.matchType === 'fuzzy')
+  const cinDescriptions = [...new Set(visible.map(cinMatchDescription).filter(Boolean))]
 
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
@@ -86,8 +89,11 @@ export function CompanySearch() {
 
   function changePage(next: number) {
     setPage(next)
-    heading.current?.focus({ preventScroll: true })
-    heading.current?.scrollIntoView({ block: 'start' })
+    // Focus after React has rendered the new page number.
+    requestAnimationFrame(() => {
+      heading.current?.focus({ preventScroll: true })
+      heading.current?.scrollIntoView({ block: 'start' })
+    })
   }
 
   const SortIcon = searching ? ArrowDownWideNarrow : ArrowDownAZ
@@ -107,7 +113,7 @@ export function CompanySearch() {
             <Search size={22} aria-hidden />
             <input type="search" ref={input} value={query} spellCheck={false} autoCorrect="off"
               aria-label="Search companies" aria-describedby={tooLong ? 'length-error' : 'search-help'} aria-keyshortcuts="/"
-              placeholder="Enter a company name or CIN" aria-invalid={tooLong}
+              placeholder="Name or CIN" aria-invalid={tooLong}
               onChange={event => updateQuery(event.target.value)} />
             {query
               ? <button onClick={() => fillSearch('')} aria-label="Clear search"><X size={20} /></button>
@@ -138,6 +144,7 @@ export function CompanySearch() {
               {tooLong ? 'Search too long' : <>
                 {results.length} {searching && 'matching '}{results.length === 1 ? 'company' : 'companies'}
                 {results.length > pageSize && <span className="sr-only">, page {page} of {Math.ceil(results.length / pageSize)}</span>}
+                {cinDescriptions.length > 0 && <span className="sr-only">. {cinDescriptions.join('. ')}</span>}
               </>}
             </h2>
             {results.length > 1 && <span className="sort-label">
@@ -157,8 +164,8 @@ export function CompanySearch() {
           ) : (
             <div className="empty">
               {tooLong ? <CircleAlert aria-hidden /> : <SearchX aria-hidden />}
-              <h3 id={tooLong ? 'length-error' : undefined}>{tooLong ? 'Use 256 characters or fewer' : 'No companies found'}</h3>
-              <p>{tooLong ? 'Shorten your search to see results.' :
+              <h3 id={tooLong ? 'length-error' : undefined}>{tooLong ? `Use ${MAX_QUERY_LENGTH} characters or fewer` : 'No companies found'}</h3>
+              <p>{tooLong ? 'Shorten your search. Abbreviations count at their expanded length.' :
                 filtered ? 'Try a different state or status, or clear your filters.' :
                 'Check the spelling or try a shorter company name.'}</p>
               <button className="text-button" onClick={() => {

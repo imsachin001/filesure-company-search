@@ -1,5 +1,5 @@
 import { createFuzzyScorer, isApproximateCin, matchesShortTypo, resemblesCin } from './fuzzy'
-import { compactName, normalizeCompanyNumber, normalizeName } from './normalize'
+import { compactName, normalizeCompanyNumber, normalizeSearchQuery } from './normalize'
 import type { Company } from './parseCompanies'
 
 const tiers = {
@@ -80,9 +80,8 @@ export function searchCompanies(
       .sort(compare)
   }
 
-  const normalized = normalizeName(query)
-  // Even two insertions per token cannot exceed this bound for the loaded names.
-  if (!normalized || normalized.length > 256) return []
+  const normalized = normalizeSearchQuery(query) ?? ''
+  if (!normalized) return []
 
   const literal = query.trim().toLowerCase()
   const number = normalizeCompanyNumber(query)

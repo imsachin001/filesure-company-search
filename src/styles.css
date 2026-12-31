@@ -94,7 +94,7 @@ button:hover:not(:disabled) { background: #eef4ff; color: var(--blue) }
 .filter { position: relative; min-width: 0 }
 .filter select {
   appearance: none;
-  height: 42px;
+  min-height: max(42px, 2em);
   field-sizing: content;
   border-radius: 8px;
   font-size: .9375rem;
@@ -106,7 +106,7 @@ button:hover:not(:disabled) { background: #eef4ff; color: var(--blue) }
 .text-button { color: var(--blue); font-size: .9rem; font-weight: 550; padding: 8px }
 .results-bar { margin: 24px 0 12px }
 h2 { font-size: 1.125rem; font-weight: 650; letter-spacing: -.02em; scroll-margin-top: 20px }
-h2:focus { outline: none }
+h2:focus-visible { border-radius: 4px; outline-offset: 5px }
 .sort-label, .pagination { color: var(--muted); font-size: .875rem; gap: 7px }
 .results { display: grid; gap: 9px }
 .company, .empty { border-radius: 11px; padding: 13px 20px }
@@ -114,6 +114,7 @@ h2:focus { outline: none }
 h3 { font-size: 1.16rem; font-weight: 625; letter-spacing: -.015em; line-height: 1.4 }
 .identity { margin-bottom: 4px }
 .similar { color: var(--muted); font-size: .8125rem; font-style: italic }
+.cin-match { color: var(--muted); font-size: .875rem }
 .badge {
   background: #eff2f6;
   color: #475569;
@@ -176,39 +177,41 @@ h3 { font-size: 1.16rem; font-weight: 625; letter-spacing: -.015em; line-height:
 
 @media (max-width: 600px) {
   .container-width { width: calc(100% - 32px) }
-  .header-inner { height: 60px }
+  .header-inner { height: auto; min-height: 60px; padding-block: 8px; flex-wrap: wrap; row-gap: 6px }
   .brand { font-size: 1.2rem; gap: 8px }
   .brand span { width: 33px; height: 33px; border-radius: 9px }
   .demo-label { font-size: .8125rem; padding: 4px 8px }
   main { padding-block: 25px 36px }
   h1 { font-size: 1.65rem }
   #search-help { font-size: .9375rem; margin: 6px 0 16px }
-  .query-box { padding-inline: 12px 5px; gap: 8px; height: 52px }
+  .query-box { padding-inline: 12px 5px; gap: 8px; height: max(52px, 2rem) }
   .query-box input { font-size: 1rem }
   .search-tools { margin-top: 10px }
   .filters { gap: 8px; width: 100% }
   .examples { font-size: .8125rem; margin-top: 5px }
   .examples button { min-height: 36px }
-  .filter { flex: 1 1 44% }
-  .filter select { width: 100%; font-size: .875rem; padding-inline: 10px 30px; height: 44px; text-overflow: ellipsis }
+  /* Let the longest option and the dropdown arrow fit before sharing a row. */
+  .filter { flex: 1 1 calc(8.25rem + 42px) }
+  .filter select { width: 100%; font-size: .875rem; padding-inline: 10px 30px; min-height: max(44px, 2em) }
   .filter svg { right: 9px }
   .results-bar { margin: 23px 0 12px; flex-wrap: wrap; gap: 4px }
   h2 { font-size: 1rem }
   .sort-label { font-size: .8rem; gap: 5px }
   h3 { font-size: 1.0625rem; overflow-wrap: anywhere }
-  .company-heading { gap: 10px }
+  .company-heading { gap: 10px; flex-wrap: wrap }
+  .company-heading h3 { flex: 1 1 8rem }
   .badge { font-size: .75rem }
   .cin code { font-size: .875rem }
   .reason { align-items: flex-start }
   .reason svg { margin-top: 2px }
   .number { display: none }
-  .mobile-page { display: inline; margin-inline: 16px }
-  .pagination button { width: 44px; height: 44px }
+  .mobile-page { display: inline; margin-inline: 16px; text-align: center }
+  .pagination button { width: 44px; height: 44px; flex-shrink: 0 }
 }
 
 @media (max-width: 360px) {
-  .company-heading { flex-direction: column; gap: 6px }
+  .company-heading { gap: 6px }
+  .company-heading h3 { flex-basis: 100% }
   .cin { gap: 4px }
   .cin code { font-size: .8125rem }
-  .filters { display: grid; grid-template-columns: 1fr }
 }

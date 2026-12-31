@@ -1,3 +1,12 @@
+export const MAX_QUERY_LENGTH = 256
+
+// Check both the entered text and the expanded form used for matching.
+export function normalizeSearchQuery(query: string): string | null {
+  if (query.trim().length > MAX_QUERY_LENGTH) return null
+  const normalized = normalizeName(query)
+  return normalized.length > MAX_QUERY_LENGTH ? null : normalized
+}
+
 export function normalizeName(value: string): string {
   return value
     .toLowerCase()
