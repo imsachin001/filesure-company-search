@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { companies } from './companies'
-import { createFuzzyScorer } from './fuzzy'
+import { createFuzzyScorer, resemblesCin } from './fuzzy'
 import { parseCompanies } from './parseCompanies'
 import { searchCompanies } from './searchCompanies'
 
@@ -21,6 +21,34 @@ test('matches a full CIN, a shared prefix and a six-digit registration suffix', 
     ['U63241UP2023PTC100000', 'company_number', 'registration'],
   ])
   expect(matches('00000')).toEqual([])
+})
+
+test('a lone U searches names, while U followed by a digit searches CIN prefixes', () => {
+  const results = searchCompanies(companies, 'u')
+  expect(results[0]?.company.original.name).toMatch(/^Udayan/)
+  expect(results.every(r => r.matchedField !== 'company_number')).toBe(true)
+  expect(results.length).toBeLessThan(companies.length)
+  expect(matches('U6')).toContainEqual(['U63241UP2023PTC100000', 'company_number', 'prefix'])
+  expect(resemblesCin('CHANDIKATEXTILESINDIA')).toBe(false)
+  expect(resemblesCin('123456789012345678901')).toBe(false)
+})
+
+test('the CIN format check tolerates one edit at every position, including class changes', () => {
+  const cin = 'U63241UP2023PTC100000'
+  const variants = new Set([cin + 'X'])
+  for (let i = 0; i < cin.length; i++) {
+    const left = cin.slice(0, i)
+    const right = cin.slice(i + 1)
+    const other = /\d/.test(cin[i]!) ? 'X' : '8'
+    variants.add(left + right)
+    variants.add(left + other + right)
+    variants.add(left + other + cin.slice(i))
+    if (right && right[0] !== cin[i]) variants.add(left + right[0] + cin[i] + right.slice(1))
+  }
+  for (const variant of variants) {
+    const type = cin.startsWith(variant) ? 'prefix' : 'approximate'
+    expect(matches(variant), variant).toEqual([[cin, 'company_number', type]])
+  }
 })
 
 test('orders identical names by state then CIN, regardless of status or input order', () => {
@@ -76,6 +104,45 @@ test('supports reordered token prefixes without reusing tokens or mixing fields'
   expect(results.every(row => row[2] === 'tokens')).toBe(true)
   expect(matches('Manthan Manth')).toEqual([])
   expect(matches('Manthan Electricals').map(row => row[0])).not.toContain('U16488TG1997PTC100685')
+})
+
+test.each(['Manthan Logistics', 'ManthanLogistics', 'ManthanLog', 'Log Manthan', 'Manthn Log'])(
+  'ranks all matching variants by extra tokens for %s', query => {
+    const results = searchCompanies(companies, query)
+    expect(results).toHaveLength(7)
+    expect(results[0]?.company.original.name).toBe('Manthan Logistics Limited')
+    expect(results[6]?.company.original.name).toBe('Manthan Logistics India Private Limited')
+    expect(results).toEqual(searchCompanies([...companies].reverse(), query))
+  },
+)
+
+test('joined prefixes and mixed typo searches work on previous names too', () => {
+  expect(matches('HarbourlyElect')).toContainEqual(['U16488TG1997PTC100685', 'old_name', 'compactPrefix'])
+  expect(matches('Harburly Ele')).toContainEqual(['U16488TG1997PTC100685', 'old_name', 'fuzzy'])
+  expect(matches('Manthn Ele').map(row => row[0])).not.toContain('U16488TG1997PTC100685')
+})
+
+test('only the final token can be incomplete when a different token needs correction', () => {
+  for (const query of ['Manthn L', 'Manthn Lo', 'Manthn Logist', 'Logistcs Man']) {
+    expect(matches(query)).toContainEqual(['U16488TG1997PTC100685', 'name', 'fuzzy'])
+  }
+  expect(matches('Log Manthn')).toEqual([])
+})
+
+test.each(['Manthn Man', 'Manthn Log Log', 'Manthn Zzz', 'ManthanLogisticsXYZ', 'm a n t', 'a a r o'])(
+  'partial matching rejects unrelated, repeated or fragmented terms in %s',
+  query => expect(matches(query)).toEqual([]),
+)
+
+test('partial searches cannot discard unknown endings or reuse the first word', () => {
+  const negatives = new Set<string>()
+  for (const { name } of companies) {
+    const [first, second] = name.tokens
+    if (!first || !second) continue
+    negatives.add(first + second + 'zzz')
+    negatives.add(first.slice(0, 2) + first.slice(3) + ' ' + first.slice(0, -1))
+  }
+  expect([...negatives].filter(query => searchCompanies(companies, query).length)).toEqual([])
 })
 
 test.each(['...!', 'xyzqwerty', 'Manthan Manthn', 'Manthn Logistics Banana',

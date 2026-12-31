@@ -28,8 +28,22 @@ function distance(a: string, b: string, limit: number): number {
   return edits <= limit ? edits : Infinity
 }
 
+// After the first mismatch, one edit must account for the entire remaining difference.
 export function isApproximateCin(query: string, cin: string): boolean {
-  return query.length >= 20 && query.length <= 22 && distance(query, cin, 1) === 1
+  if (Math.abs(query.length - cin.length) > 1 || query === cin) return false
+  let i = 0
+  while (query[i] === cin[i]) i++
+  if (query.length > cin.length) return query.slice(i + 1) === cin.slice(i)
+  if (query.length < cin.length) return query.slice(i) === cin.slice(i + 1)
+  return query.slice(i + 1) === cin.slice(i + 1)
+    || (query[i] === cin[i + 1] && query[i + 1] === cin[i] && query.slice(i + 2) === cin.slice(i + 2))
+}
+
+export function resemblesCin(query: string): boolean {
+  if (query.length < 20 || query.length > 22) return false
+  const pattern = 'A99999AA9999AAA999999'
+  const shape = query.replace(/[A-Z]/g, 'A').replace(/\d/g, '9')
+  return shape === pattern || isApproximateCin(shape, pattern)
 }
 
 // Allow one short-word error only in an otherwise exact, ordered full name.
@@ -51,10 +65,13 @@ export function matchesShortTypo(query: readonly string[], tokens: readonly stri
 
 export function createFuzzyScorer(query: readonly string[]) {
   // Reuse comparisons for repeated words across both fields and all records.
-  const matchers = query.map(word => {
+  const matchers = query.map((word, index) => {
+    const finalWord = index > 0 && index === query.length - 1
     const limit = word.length <= 3 ? 0 : word.length <= 7 ? 1 : 2
     const cache = new Map<string, number>()
     return (token: string) => {
+      // A literal prefix is free only for the last word being typed.
+      if (finalWord && token.startsWith(word)) return 0
       const cached = cache.get(token)
       if (cached !== undefined) return cached
       const edits = distance(word, token, limit)

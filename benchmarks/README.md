@@ -2,7 +2,38 @@
 
 Run `npm run benchmark` from the project root. The command prints a summary and replaces the ignored `benchmarks/results.json` with the latest measurements. Each row includes the source, query, edit, target field, first correct rank (null if absent), result count, first result when present, and elapsed milliseconds. The benchmark runs separately from `npm test`.
 
-## Before and after the ranking and whitespace changes
+## Partial search and CIN format checks
+
+The original 3,840 queries ran first in the same order on both versions. Two additional
+sets ran afterward, using the 260 distinct normalized first-two-word pairs in current names.
+The joined set removes the space between words and stops before any remaining name tokens.
+The mixed set deletes the third character of the first word and keeps the first three
+characters of the second. For example, Manthan Logistics gives `manthanlogistics` and
+`mathan log`. A hit requires the source pair in the **current** name.
+
+| Queries | Count | Top-1 before → after | Top-5 before → after | Median ms before → after | p95 ms before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Joined prefix | 260 | 0 → 260 | 0 → 260 | 0.22 → 0.25 | 7.83 → 0.72 |
+| Typo and prefix | 260 | 0 → 248 | 0 → 260 | 0.35 → 0.37 | 0.61 → 0.84 |
+| Original main set | 3,330 | 3,140 → 3,153 | 3,330 → 3,330 | 9.37 → 0.33 | 11.20 → 0.69 |
+| Current names | 1,272 | 1,238 → 1,251 | 1,272 → 1,272 | 0.43 → 0.35 | 9.08 → 0.70 |
+| Old names | 258 | 102 → 102 | 258 → 258 | 0.48 → 0.38 | 10.36 → 0.69 |
+| CINs | 1,800 | 1,800 → 1,800 | 1,800 → 1,800 | 9.99 → 0.32 | 12.87 → 0.68 |
+| Original full-name space deletion | 510 | 452 → 452 | 510 → 510 | 0.27 → 0.33 | 9.32 → 0.65 |
+
+The `partial` entries in the JSON include `otherPairs`, the CINs with neither a current nor
+a historical name starting with the expected pair. This list was empty in all 520 trials.
+In 12 mixed trials a historical name ranked ahead of the intended current name.
+For example, `ginar foo` ranked the former Girnar Foods Pvt Ltd first and Girnar Foods
+India Private Limited second. Both match the requested words.
+
+Across the original queries, comparing the complete result sets to the previous version
+found no added or removed companies. A separate unit test checks 260 joined pairs with
+an invalid trailing `zzz` and 25 attempts to reuse a misspelled first word as a prefix.
+These checks cover specific failure modes. Short prefixes can still match multiple
+words, including legal suffixes. Timings are one local run per version.
+
+## Earlier ranking and whitespace changes
 
 The same seed and generator produced identical ordered queries, sources, fields, and edit types across the two runs. The main set excludes the separate missing-space check. Duplicate handling is unchanged.
 

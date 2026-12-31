@@ -1,11 +1,11 @@
-import { createFuzzyScorer, isApproximateCin, matchesShortTypo } from './fuzzy'
+import { createFuzzyScorer, isApproximateCin, matchesShortTypo, resemblesCin } from './fuzzy'
 import { compactName, normalizeCompanyNumber, normalizeName } from './normalize'
 import type { Company } from './parseCompanies'
 
 const tiers = {
   company_number: { exact: 0, prefix: 5, registration: 5, approximate: 12 },
-  name: { exact: 1, normalized: 2, prefix: 6, substring: 7, tokens: 8, compact: 13, fuzzy: 15 },
-  old_name: { exact: 3, normalized: 4, prefix: 9, substring: 10, tokens: 11, compact: 14, fuzzy: 15 },
+  name: { exact: 1, normalized: 2, prefix: 6, substring: 7, tokens: 8, compact: 13, compactPrefix: 15, fuzzy: 17 },
+  old_name: { exact: 3, normalized: 4, prefix: 9, substring: 10, tokens: 11, compact: 14, compactPrefix: 16, fuzzy: 17 },
 } as const
 
 export interface SearchFilters {
@@ -13,12 +13,15 @@ export interface SearchFilters {
   status?: string
 }
 
-type NameMatch = Exclude<keyof typeof tiers.name, 'fuzzy'>
+type PartialName = 'prefix' | 'substring' | 'tokens' | 'compactPrefix'
+type NameMatch =
+  | { matchType: 'exact' | 'normalized' | 'compact' }
+  | { matchType: PartialName; unmatchedTokens: number }
 type Match =
   | { matchedField: null; matchType: 'browse' }
   | { matchedField: 'name' | 'old_name'; matchType: 'fuzzy'; editDistance: number; unmatchedTokens: number }
   | { matchedField: 'company_number'; matchType: keyof typeof tiers.company_number }
-  | { matchedField: 'name' | 'old_name'; matchType: NameMatch }
+  | ({ matchedField: 'name' | 'old_name' } & NameMatch)
 
 export type SearchResult = Match & { company: Company }
 
@@ -49,6 +52,7 @@ function compareMatches(a: Match, b: Match): number {
       || Number(a.matchedField === 'old_name') - Number(b.matchedField === 'old_name')
   }
   return rank(a) - rank(b)
+    || ('unmatchedTokens' in a && 'unmatchedTokens' in b ? a.unmatchedTokens - b.unmatchedTokens : 0)
 }
 
 function compare(a: SearchResult, b: SearchResult): number {
@@ -83,7 +87,9 @@ export function searchCompanies(
   const literal = query.trim().toLowerCase()
   const number = normalizeCompanyNumber(query)
   const registration = /^\d{6}$/.test(number)
-  const exactCin = companies.find(company => company.companyNumber === number)
+  const cinPrefix = /^[A-Z]\d/.test(number)
+  const checkCin = resemblesCin(number)
+  const exactCin = checkCin && companies.find(company => company.companyNumber === number)
   // A hidden exact match must still suppress approximate identifiers.
   if (exactCin) {
     if (!included(exactCin)) return []
@@ -93,16 +99,29 @@ export function searchCompanies(
   const compact = compactName(normalized)
   const words = normalized.split(' ')
   const prefixes = [...words].sort((a, b) => b.length - a.length)
-  const fuzzyScore = createFuzzyScorer(prefixes)
+  const fuzzyScore = createFuzzyScorer(words)
 
-  function matchName(name: Company['oldName']): NameMatch | undefined {
-    if (!name) return
-    if (name.literal === literal) return 'exact'
-    if (name.normalized === normalized) return 'normalized'
-    if (name.normalized.startsWith(normalized)) return 'prefix'
-    if (name.normalized.includes(normalized)) return 'substring'
-    if (matchesTokens(name.tokens, prefixes)) return 'tokens'
-    if (name.compact === compact) return 'compact'
+  function matchName(name: Company['name']): NameMatch | undefined {
+    if (name.literal === literal) return { matchType: 'exact' }
+    if (name.normalized === normalized) return { matchType: 'normalized' }
+    const unmatchedTokens = name.tokens.length - words.length
+    if (name.normalized.startsWith(normalized)) return { matchType: 'prefix', unmatchedTokens }
+    if (name.normalized.includes(normalized)) return { matchType: 'substring', unmatchedTokens }
+    if (matchesTokens(name.tokens, prefixes)) return { matchType: 'tokens', unmatchedTokens }
+    if (name.compact === compact) return { matchType: 'compact' }
+    if (compact.length < 4 || !name.compact.startsWith(compact)) return
+
+    // Require a missing boundary. Splitting a word into initials must not broaden a prefix.
+    let remaining = compact.length
+    let covered = 0
+    for (const token of name.tokens) {
+      remaining -= token.length
+      covered++
+      if (remaining <= 0) break
+    }
+    if (covered > words.length) {
+      return { matchType: 'compactPrefix', unmatchedTokens: name.tokens.length - covered }
+    }
   }
 
   const results: SearchResult[] = []
@@ -110,18 +129,18 @@ export function searchCompanies(
     if (!included(company)) continue
     const candidates: Match[] = []
     const cin = company.companyNumber
-    if (cin.startsWith(number)) {
+    if (cinPrefix && cin.startsWith(number)) {
       candidates.push({ matchedField: 'company_number', matchType: 'prefix' })
     } else if (registration && cin.endsWith(number)) {
       candidates.push({ matchedField: 'company_number', matchType: 'registration' })
-    } else if (isApproximateCin(number, cin)) {
+    } else if (checkCin && isApproximateCin(number, cin)) {
       candidates.push({ matchedField: 'company_number', matchType: 'approximate' })
     }
 
     const current = matchName(company.name)
-    const previous = matchName(company.oldName)
-    if (current) candidates.push({ matchedField: 'name', matchType: current })
-    if (previous) candidates.push({ matchedField: 'old_name', matchType: previous })
+    const previous = company.oldName && matchName(company.oldName)
+    if (current) candidates.push({ matchedField: 'name', ...current })
+    if (previous) candidates.push({ matchedField: 'old_name', ...previous })
     if (!candidates.length) {
       for (const matchedField of ['name', 'old_name'] as const) {
         const name = matchedField === 'name' ? company.name : company.oldName

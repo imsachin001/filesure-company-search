@@ -74,7 +74,7 @@ function measure(trial: Trial) {
   }
 }
 
-function summarize(rows: ReturnType<typeof measure>[]) {
+function summarize(rows: { ms: number; rank: number | null; count: number }[]) {
   const times = rows.map(r => r.ms).sort((a, b) => a - b)
   const percentile = (p: number) => times[Math.ceil(p * times.length) - 1]!
   return {
@@ -86,6 +86,32 @@ function summarize(rows: ReturnType<typeof measure>[]) {
     mean: times.reduce((a, b) => a + b, 0) / times.length,
     p50: percentile(.5), p95: percentile(.95), p99: percentile(.99),
   }
+}
+
+// Keep these separate so the seeded full-name benchmark is unchanged.
+function partialTrials() {
+  const pairs = new Set(companies.map(c => c.name.tokens.slice(0, 2).join(' ')))
+  return [...pairs].sort().flatMap(source => {
+    const [first, second] = source.split(' ') as [string, string]
+    const typo = first.slice(0, 2) + first.slice(3)
+    return [
+      { source, kind: 'joined prefix', query: first + second },
+      { source, kind: 'typo and prefix', query: typo + ' ' + second.slice(0, 3) },
+    ]
+  })
+}
+
+function measurePartial(trial: ReturnType<typeof partialTrials>[number]) {
+  const start = performance.now()
+  const results = searchCompanies(companies, trial.query)
+  const ms = performance.now() - start
+  const pair = (tokens: readonly string[]) => tokens.slice(0, 2).join(' ')
+  const rank = results.findIndex(r => pair(r.company.name.tokens) === trial.source) + 1
+  const otherPairs = results.filter(({ company }) =>
+    pair(company.name.tokens) !== trial.source &&
+    (!company.oldName || pair(company.oldName.tokens) !== trial.source))
+  return { ...trial, ms, rank: rank || null, count: results.length,
+    otherPairs: otherPairs.map(r => r.company.companyNumber) }
 }
 
 test('measure duplicate-aware retrieval and warm search latency', () => {
@@ -109,11 +135,15 @@ test('measure duplicate-aware retrieval and warm search latency', () => {
   }
   const summary: Record<string, ReturnType<typeof summarize>> = {}
   for (const [label, group] of Object.entries(groups)) summary[label] = summarize(group)
+  const partial = partialTrials().map(measurePartial)
+  for (const kind of new Set(partial.map(r => r.kind))) {
+    summary[kind] = summarize(partial.filter(r => r.kind === kind))
+  }
   console.table(Object.entries(summary).map(([group, s]) => ({
     group, n: s.n,
     'top-1 %': (100 * s.top1 / s.n).toFixed(2),
     'top-5 %': (100 * s.top5 / s.n).toFixed(2),
     'p50 ms': s.p50.toFixed(2), 'p95 ms': s.p95.toFixed(2),
   })))
-  writeFileSync('benchmarks/results.json', JSON.stringify({ seed, summary, rows }, null, 2))
+  writeFileSync('benchmarks/results.json', JSON.stringify({ seed, summary, rows, partial }, null, 2))
 })
