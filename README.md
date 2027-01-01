@@ -1,5 +1,7 @@
 # FileSure company search
 
+**[Open the live demo](https://filesure-company-search-three-rho.vercel.app/)**
+
 Search 600 demonstration records by current name, previous name or Corporate Identification Number (CIN). An empty query lists companies alphabetically. State and status filters work together and preserve relevance order.
 
 ## Run locally
@@ -18,6 +20,10 @@ Open the local URL printed by Vite. Try `Manthn Log` for a typo with an unfinish
 | `npm test` | Run the Vitest suite once |
 | `npm run benchmark` | Measure retrieval and latency, writing per-query results to `benchmarks/results.json` |
 | `npm run build` | Type-check with TypeScript and build the static site in `dist/` |
+
+## Deploy to Vercel
+
+Import the repository using the Vite preset. Use the repository root as the project directory, `npm run build` as the build command and `dist` as the output directory.
 
 ## Architecture
 
